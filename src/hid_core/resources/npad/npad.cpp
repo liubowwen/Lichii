@@ -454,9 +454,14 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
     // game (or an applet it opens) narrowing its supported style set turns the sideways Joy-Con into
     // a Dual Joycon or Pro Controller, and that stripped the face buttons again - the player could
     // still aim but never confirm. Keep the sideways layout for as long as the retype lasts.
+    // The physical pad matters too: a lone left Joy-Con can be assigned to a Dual or Right Joycon
+    // slot (common when two players share one left and one right pad), and then nothing else below
+    // ever produces A.
+    const bool standalone_left = controller.device->IsStandaloneLeftJoycon();
     const bool is_sideways_left =
         controller_type == Core::HID::NpadStyleIndex::JoyconLeft ||
-        controller.device->GetConfiguredNpadStyleIndex() == Core::HID::NpadStyleIndex::JoyconLeft;
+        controller.device->GetConfiguredNpadStyleIndex() == Core::HID::NpadStyleIndex::JoyconLeft ||
+        standalone_left;
 
     using btn = Core::HID::NpadButton;
     pad_entry.npad_buttons.raw = btn::None;
@@ -468,7 +473,10 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
         pad_entry.r_stick = stick_state.right;
     }
 
-    if (controller_type != Core::HID::NpadStyleIndex::JoyconRight) {
+    // A standalone left Joy-Con reports its layout through the left half even while the game runs
+    // it as a right Joy-Con, so its direction buttons must survive the mask to feed the sideways
+    // rotation below.
+    if (controller_type != Core::HID::NpadStyleIndex::JoyconRight || standalone_left) {
         constexpr btn left_button_mask =
             btn::Left | btn::Up | btn::Right | btn::Down | btn::StickL | btn::L | btn::ZL |
             btn::Minus | btn::StickLLeft | btn::StickLUp | btn::StickLRight | btn::StickLDown;

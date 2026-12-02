@@ -8,6 +8,7 @@
 #include <common/scope_exit.h>
 
 #include <ranges>
+#include <string>
 #include "common/thread.h"
 #include "common/assert.h"
 #include "hid_core/frontend/emulated_controller.h"
@@ -336,6 +337,14 @@ void EmulatedController::LoadVirtualGamepadParams() {
 }
 
 void EmulatedController::ReloadInput() {
+    // LoadDevices() reads the left half of the controller from the D-pad bindings and the right
+    // half from A, so the same params identify a left Joy-Con with no right half attached.
+    const auto& left_param = button_params[Settings::NativeButton::DRight];
+    const auto& right_param = button_params[Settings::NativeButton::A];
+    standalone_left_joycon =
+        left_param.Get("engine", std::string{}) == "joycon" && left_param.Get("pad", -1) == 1 &&
+        (right_param.Get("engine", std::string{}) != "joycon" || right_param.Get("pad", -1) != 2);
+
     // If you load any device here add the equivalent to the UnloadInput() function
     LoadDevices();
     for (std::size_t index = 0; index < button_devices.size(); ++index) {
@@ -1771,6 +1780,10 @@ NpadStyleIndex EmulatedController::GetNpadStyleIndex(bool get_temporary_value) c
 NpadStyleIndex EmulatedController::GetConfiguredNpadStyleIndex() const {
     const auto configured_type = original_npad_type.load();
     return configured_type == NpadStyleIndex::None ? npad_type.load() : configured_type;
+}
+
+bool EmulatedController::IsStandaloneLeftJoycon() const {
+    return standalone_left_joycon.load();
 }
 
 void EmulatedController::SetNpadStyleIndex(NpadStyleIndex npad_type_) {
