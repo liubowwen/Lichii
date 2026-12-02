@@ -227,6 +227,14 @@ public:
     NpadStyleIndex GetConfiguredNpadStyleIndex() const;
 
     /**
+     * Returns true when the controller's left half is a single left Joy-Con with no right half
+     * attached. Such a pad has no A/B/X/Y buttons, so HID has to synthesize them from the sideways
+     * layout whatever style the game runs the controller as.
+     * @return true if the controller is a standalone left Joy-Con
+     */
+    bool IsStandaloneLeftJoycon() const;
+
+    /**
      * Sets the supported controller types. Disconnects the controller if current type is not
      * supported
      * @param supported_styles bitflag with supported types
@@ -629,6 +637,8 @@ private:
     std::atomic<bool> is_configuring{false};
     std::atomic<bool> is_initialized{false};
     std::atomic<bool> system_buttons_enabled{true};
+    // Cached in ReloadInput() so the per-frame pad update does not copy the binding params
+    std::atomic<bool> standalone_left_joycon{false};
 
     ButtonParams button_params;
     StickParams stick_params;
