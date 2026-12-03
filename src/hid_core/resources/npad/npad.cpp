@@ -271,19 +271,7 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         shared_memory->applet_footer_type = AppletFooterUiType::HandheldJoyConLeftJoyConRight;
         shared_memory->sixaxis_handheld_properties.is_newly_assigned.Assign(1);
         break;
-    case Core::HID::NpadStyleIndex::JoyconDual: {
-        // A single Joy-Con retyped to Dual is not a full pair. Only the half that physically
-        // exists may be advertised, or the game keeps waiting for A on a right half that isn't
-        // attached (this is exactly what stranded the sideways left pad on roster screens).
-        const auto configured = controller.device->GetConfiguredNpadStyleIndex();
-        if (configured == Core::HID::NpadStyleIndex::JoyconLeft) {
-            controller.is_dual_left_connected = true;
-            controller.is_dual_right_connected = false;
-        } else if (configured == Core::HID::NpadStyleIndex::JoyconRight) {
-            controller.is_dual_left_connected = false;
-            controller.is_dual_right_connected = true;
-        }
-
+    case Core::HID::NpadStyleIndex::JoyconDual:
         shared_memory->fullkey_color.attribute = ColorAttribute::Ok;
         shared_memory->joycon_color.attribute = ColorAttribute::Ok;
         shared_memory->style_tag.joycon_dual.Assign(1);
@@ -329,7 +317,6 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
                 battery_level.right.is_charging);
         }
         break;
-    }
     case Core::HID::NpadStyleIndex::JoyconLeft:
         shared_memory->fullkey_color.attribute = ColorAttribute::Ok;
         shared_memory->fullkey_color.fullkey = body_colors.left;
