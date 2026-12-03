@@ -492,17 +492,19 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
         pad_entry.l_stick = stick_state.left;
     }
 
-    // A single Joy-Con held sideways reports its four direction buttons as the face buttons: the
-    // console rotates the left half's layout before the game ever sees it. The left-only mask above
-    // drops A/B/X/Y, so without this a left Joy-Con can never report A and any game waiting on a
-    // confirm press stalls forever (Nintendo Switch Sports stays on "every player press A").
+    // A single Joy-Con held sideways has no A/B/X/Y of its own, but games that wait on a confirm
+    // press expect one. Report the face buttons alongside the raw directions: the direction bits
+    // stay because the console hands the raw layout to the game (whose pad library applies the
+    // sideways rotation), while the face bits cover games that read A/B/X/Y out of the left lifo.
     if (is_sideways_left) {
         constexpr btn face_button_mask = btn::A | btn::B | btn::X | btn::Y;
         constexpr btn sideways_mask = btn::Left | btn::Up | btn::Right | btn::Down;
 
-        // The direction bits double as the face buttons, so they must not be reported twice:
-        // keeping them would both move a cursor and confirm in the same press.
-        btn rotated = pad_entry.npad_buttons.raw & (btn::All ^ sideways_mask);
+        // Report the face buttons on top of the raw direction bits instead of replacing them.
+        // The console hands the game the raw directions and the game's pad library applies the
+        // sideways rotation itself, so dropping the directions leaves such a game with no input
+        // at all. Games that read A/B/X/Y straight out of the left lifo still get the face bits.
+        btn rotated = pad_entry.npad_buttons.raw;
         rotated |= button_state.raw & face_button_mask;
 
         const auto sideways = pad_entry.npad_buttons.raw & sideways_mask;
@@ -558,6 +560,22 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
         pad_entry.npad_buttons.zr.Assign(button_state.r);
         pad_entry.npad_buttons.l.Assign(button_state.zl);
         pad_entry.npad_buttons.r.Assign(button_state.zr);
+    }
+
+    // TEMPORARY diagnostics: prove whether a physical press reaches HID and what the lifo gets.
+    {
+        static std::array<u64, 10> dbg_prev_out{};
+        const auto dbg_index = NpadIdTypeToIndex(npad_id);
+        if (dbg_index < dbg_prev_out.size() &&
+            dbg_prev_out[dbg_index] != pad_entry.npad_buttons.raw) {
+            dbg_prev_out[dbg_index] = pad_entry.npad_buttons.raw;
+            LOG_INFO(Service_HID,
+                     "padstate dbg: npad={} type={} configured={} standalone_left={} raw=0x{:X} "
+                     "out=0x{:X}",
+                     dbg_index, static_cast<int>(controller_type),
+                     static_cast<int>(controller.device->GetConfiguredNpadStyleIndex()),
+                     standalone_left, button_state.raw, pad_entry.npad_buttons.raw);
+        }
     }
 
     if (pad_entry.npad_buttons.raw != Core::HID::NpadButton::None) {
