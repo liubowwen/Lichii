@@ -831,6 +831,19 @@ void EmulatedController::SetButton(const Common::Input::CallbackStatus& callback
         return;
     }
 
+    // TEMPORARY diagnostics: prove a driver press reaches the emulated controller's button state.
+    {
+        static int dbg_count[11]{};
+        const auto dbg_slot = Service::HID::NpadIdTypeToIndex(npad_id_type);
+        if (dbg_slot < 11u && dbg_count[dbg_slot] < 500) {
+            ++dbg_count[dbg_slot];
+            LOG_INFO(Service_HID,
+                     "setbutton dbg: npad={} index={} value={} type={} configuring={}", dbg_slot,
+                     index, current_status.value, static_cast<int>(npad_type.load()),
+                     is_configuring.load());
+        }
+    }
+
     if (is_configuring) {
         controller.npad_button_state.raw = NpadButton::None;
         controller.debug_pad_button_state.raw = 0;

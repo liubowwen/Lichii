@@ -463,6 +463,26 @@ void Joycons::OnColorUpdate(std::size_t port, Joycon::ControllerType type,
 }
 
 void Joycons::OnButtonUpdate(std::size_t port, Joycon::ControllerType type, int id, bool value) {
+    // TEMPORARY diagnostics: prove which physical buttons the Joy-Con firmware reports.
+    if (id > 0 && port < 8 && static_cast<int>(type) < 6) {
+        static std::array<bool, 6 * 8 * 32> dbg_last{};
+        static std::array<int, 6 * 8> dbg_count{};
+        const auto slot = static_cast<std::size_t>(type) * 8 + port;
+        int bit = 0;
+        while ((id >> bit) > 1) {
+            ++bit;
+        }
+        const auto key = slot * 32 + static_cast<std::size_t>(bit);
+        if (dbg_last[key] != value) {
+            dbg_last[key] = value;
+            if (dbg_count[slot] < 500) {
+                ++dbg_count[slot];
+                LOG_INFO(Input, "joycon btn dbg: type={} port={} id=0x{:X} value={}",
+                         static_cast<int>(type), port, id, value);
+            }
+        }
+    }
+
     const auto identifier = GetIdentifier(port, type);
     SetButton(identifier, id, value);
 }
