@@ -463,26 +463,6 @@ void Joycons::OnColorUpdate(std::size_t port, Joycon::ControllerType type,
 }
 
 void Joycons::OnButtonUpdate(std::size_t port, Joycon::ControllerType type, int id, bool value) {
-    // TEMPORARY diagnostics: prove which physical buttons the Joy-Con firmware reports.
-    if (id > 0 && port < 8 && static_cast<int>(type) < 6) {
-        static std::array<bool, 6 * 8 * 32> dbg_last{};
-        static std::array<int, 6 * 8> dbg_count{};
-        const auto slot = static_cast<std::size_t>(type) * 8 + port;
-        int bit = 0;
-        while ((id >> bit) > 1) {
-            ++bit;
-        }
-        const auto key = slot * 32 + static_cast<std::size_t>(bit);
-        if (dbg_last[key] != value) {
-            dbg_last[key] = value;
-            if (dbg_count[slot] < 500) {
-                ++dbg_count[slot];
-                LOG_INFO(Input, "joycon btn dbg: type={} port={} id=0x{:X} value={}",
-                         static_cast<int>(type), port, id, value);
-            }
-        }
-    }
-
     const auto identifier = GetIdentifier(port, type);
     SetButton(identifier, id, value);
 }
@@ -494,19 +474,6 @@ void Joycons::OnStickUpdate(std::size_t port, Joycon::ControllerType type, int i
 
 void Joycons::OnMotionUpdate(std::size_t port, Joycon::ControllerType type, int id,
                              const Joycon::MotionData& value) {
-    // TEMPORARY diagnostics: log the first non-zero accel sample per pad so we can
-    // tell whether real IMU data is streaming at all.
-    static std::array<bool, 4> reported{};
-    if (port < reported.size() && !reported[port] &&
-        (value.accel_x != 0.0f || value.accel_y != 0.0f || value.accel_z != 0.0f)) {
-        reported[port] = true;
-        LOG_INFO(Input,
-                 "joycon motion dbg: first accel sample port={} id=({:.3f},{:.3f},{:.3f}) "
-                 "gyro=({:.3f},{:.3f},{:.3f})",
-                 port, value.accel_x, value.accel_y, value.accel_z, value.gyro_x, value.gyro_y,
-                 value.gyro_z);
-    }
-
     const auto identifier = GetIdentifier(port, type);
     BasicMotion motion_data{
         .gyro_x = value.gyro_x,
