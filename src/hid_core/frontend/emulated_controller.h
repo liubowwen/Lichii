@@ -235,6 +235,13 @@ public:
     bool IsStandaloneLeftJoycon() const;
 
     /**
+     * Returns true when the controller's right half is a single right Joy-Con with no left half
+     * attached.
+     * @return true if the controller is a standalone right Joy-Con
+     */
+    bool IsStandaloneRightJoycon() const;
+
+    /**
      * Sets the supported controller types. Disconnects the controller if current type is not
      * supported
      * @param supported_styles bitflag with supported types
@@ -639,6 +646,7 @@ private:
     std::atomic<bool> system_buttons_enabled{true};
     // Cached in ReloadInput() so the per-frame pad update does not copy the binding params
     std::atomic<bool> standalone_left_joycon{false};
+    std::atomic<bool> standalone_right_joycon{false};
 
     ButtonParams button_params;
     StickParams stick_params;
