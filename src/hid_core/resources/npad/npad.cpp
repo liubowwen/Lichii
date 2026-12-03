@@ -562,22 +562,6 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
         pad_entry.npad_buttons.r.Assign(button_state.zr);
     }
 
-    // TEMPORARY diagnostics: prove whether a physical press reaches HID and what the lifo gets.
-    {
-        static std::array<u64, 10> dbg_prev_out{};
-        const auto dbg_index = NpadIdTypeToIndex(npad_id);
-        const auto dbg_out = static_cast<u64>(pad_entry.npad_buttons.raw);
-        if (dbg_index < dbg_prev_out.size() && dbg_prev_out[dbg_index] != dbg_out) {
-            dbg_prev_out[dbg_index] = dbg_out;
-            LOG_INFO(Service_HID,
-                     "padstate dbg: npad={} type={} configured={} standalone_left={} raw=0x{:X} "
-                     "out=0x{:X}",
-                     dbg_index, static_cast<int>(controller_type),
-                     static_cast<int>(controller.device->GetConfiguredNpadStyleIndex()),
-                     standalone_left, static_cast<u64>(button_state.raw), dbg_out);
-        }
-    }
-
     if (pad_entry.npad_buttons.raw != Core::HID::NpadButton::None) {
         hid_core.SetLastActiveController(npad_id);
     }
