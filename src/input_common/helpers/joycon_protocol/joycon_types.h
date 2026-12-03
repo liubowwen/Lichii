@@ -21,7 +21,10 @@
 #include "common/common_types.h"
 
 namespace InputCommon::Joycon {
-constexpr u32 MaxErrorCount = 50;
+// Tolerate a short Bluetooth hiccup before tearing down the connection. At the 3ms read cadence
+// 50 failures is only ~150ms, so a momentary stall drops the pad and costs seconds of dead input
+// while it re-registers.
+constexpr u32 MaxErrorCount = 200;
 constexpr u32 MaxBufferSize = 368;
 constexpr std::array<u8, 8> DefaultVibrationBuffer{0x0, 0x1, 0x40, 0x40, 0x0, 0x1, 0x40, 0x40};
 
