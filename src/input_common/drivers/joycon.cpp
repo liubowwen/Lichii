@@ -738,18 +738,29 @@ MotionMapping Joycons::GetMotionMappingForDevice(const Common::ParamPackage& par
     const std::size_t port = static_cast<std::size_t>(params.Get("port", 0));
     auto pad_left = static_cast<Joycon::ControllerType>(params.Get("pad", 0));
     auto pad_right = pad_left;
+
+    // A standalone Joy-Con has one IMU and reports only its native motion id
+    // (left = 0, right = 1). Point both motion slots at that id so whichever slot the
+    // running controller style reads from receives live data. A Pro Controller or a
+    // Dual pair really does have two sensors, so keep left on 0 and right on 1.
+    int motion_left = 0;
+    int motion_right = 1;
     if (pad_left == Joycon::ControllerType::Dual) {
         pad_left = Joycon::ControllerType::Left;
         pad_right = Joycon::ControllerType::Right;
+    } else if (pad_left == Joycon::ControllerType::Left) {
+        motion_right = 0;
+    } else if (pad_left == Joycon::ControllerType::Right) {
+        motion_left = 1;
     }
 
     MotionMapping mapping = {};
     Common::ParamPackage left_motion_params = GetParamPackage(port, pad_left);
-    left_motion_params.Set("motion", 0);
+    left_motion_params.Set("motion", motion_left);
     mapping.insert_or_assign(Settings::NativeMotion::MotionLeft, std::move(left_motion_params));
-    Common::ParamPackage right_Motion_params = GetParamPackage(port, pad_right);
-    right_Motion_params.Set("motion", 1);
-    mapping.insert_or_assign(Settings::NativeMotion::MotionRight, std::move(right_Motion_params));
+    Common::ParamPackage right_motion_params = GetParamPackage(port, pad_right);
+    right_motion_params.Set("motion", motion_right);
+    mapping.insert_or_assign(Settings::NativeMotion::MotionRight, std::move(right_motion_params));
     return mapping;
 }
 

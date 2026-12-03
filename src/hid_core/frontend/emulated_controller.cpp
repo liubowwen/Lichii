@@ -341,9 +341,26 @@ void EmulatedController::ReloadInput() {
     // half from A, so the same params identify a left Joy-Con with no right half attached.
     const auto& left_param = button_params[Settings::NativeButton::DRight];
     const auto& right_param = button_params[Settings::NativeButton::A];
-    standalone_left_joycon =
-        left_param.Get("engine", std::string{}) == "joycon" && left_param.Get("pad", -1) == 1 &&
-        (right_param.Get("engine", std::string{}) != "joycon" || right_param.Get("pad", -1) != 2);
+    const auto is_joycon_pad = [](const Common::ParamPackage& param, int pad) {
+        return param.Get("engine", std::string{}) == "joycon" && param.Get("pad", -1) == pad;
+    };
+    const bool has_left_half = is_joycon_pad(left_param, 1);
+    const bool has_right_half = is_joycon_pad(right_param, 2);
+    standalone_left_joycon = has_left_half && !has_right_half;
+    standalone_right_joycon = has_right_half && !has_left_half;
+
+    // A standalone Joy-Con has a single IMU that reports only its native motion id (left = 0,
+    // right = 1). A config saved while that was not handled can point one slot at another engine
+    // (the mouse has no accelerometer) or at the id this pad never emits, which leaves the pad
+    // motionless. Bind both slots straight to the pad unless the user is re-binding right now.
+    if (!is_configuring && (standalone_left_joycon || standalone_right_joycon)) {
+        const auto& pad_param = standalone_left_joycon ? left_param : right_param;
+        const int motion_id = standalone_left_joycon ? 0 : 1;
+        for (auto& motion_param : motion_params) {
+            motion_param = pad_param;
+            motion_param.Set("motion", motion_id);
+        }
+    }
 
     // If you load any device here add the equivalent to the UnloadInput() function
     LoadDevices();
@@ -1084,6 +1101,18 @@ void EmulatedController::SetMotion(const Common::Input::CallbackStatus& callback
     motion.euler = emulated.GetEulerAngles();
     motion.orientation = emulated.GetOrientation();
     motion.is_at_rest = !emulated.IsMoving(motion_sensitivity);
+
+    // A standalone Joy-Con has a single IMU, but the sample can arrive on either motion slot: the
+    // player may have mapped "Motion 1" or "Motion 2" (they see only one of them depending on the
+    // configured controller type), and sixaxis picks the slot it reads from the running style. The
+    // other slot then stays empty and that Joy-Con looks motionless. Publish the same sample on
+    // both slots. Skip zero-acceleration data so a gyro-only source (e.g. the mouse mapping) can't
+    // overwrite the real sensor, which always reports gravity.
+    const bool is_single_joycon = standalone_left_joycon.load() != standalone_right_joycon.load();
+    const bool has_gravity = motion.accel.elems != std::array<f32, 3>{};
+    if (is_single_joycon && has_gravity) {
+        controller.motion_state[index == 0 ? 1 : 0] = motion;
+    }
 }
 
 void EmulatedController::SetColors(const Common::Input::CallbackStatus& callback,
@@ -1784,6 +1813,10 @@ NpadStyleIndex EmulatedController::GetConfiguredNpadStyleIndex() const {
 
 bool EmulatedController::IsStandaloneLeftJoycon() const {
     return standalone_left_joycon.load();
+}
+
+bool EmulatedController::IsStandaloneRightJoycon() const {
+    return standalone_right_joycon.load();
 }
 
 void EmulatedController::SetNpadStyleIndex(NpadStyleIndex npad_type_) {

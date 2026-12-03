@@ -141,12 +141,19 @@ void SixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                 break;
             case Core::HID::NpadStyleIndex::Fullkey: {
                 // Same retype situation as below: a single right Joy-Con streams on slot 1, so
-                // reading slot 0 while it runs as a Pro Controller reports no motion at all.
+                // reading slot 0 while it runs as a Pro Controller reports no motion at all. The
+                // physical pad wins over the configured type for the same reason as in the Dual
+                // case below.
                 const auto configured_type = controller.device->GetConfiguredNpadStyleIndex();
-                const auto& hid_state = configured_type == Core::HID::NpadStyleIndex::JoyconRight
-                                            ? motion_state[1]
-                                            : motion_state[0];
-                set_motion_state(sixaxis_fullkey_state, hid_state);
+                const bool lone_left = controller.device->IsStandaloneLeftJoycon() &&
+                                       !controller.device->IsStandaloneRightJoycon();
+                const bool lone_right = controller.device->IsStandaloneRightJoycon() &&
+                                        !controller.device->IsStandaloneLeftJoycon();
+                const bool use_right =
+                    lone_right ||
+                    (!lone_left && configured_type == Core::HID::NpadStyleIndex::JoyconRight);
+                set_motion_state(sixaxis_fullkey_state, use_right ? motion_state[1]
+                                                                  : motion_state[0]);
                 break;
             }
             case Core::HID::NpadStyleIndex::Handheld:
@@ -160,11 +167,22 @@ void SixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                 // motion_state[0], so a game reading the dual *right* sensor saw a motionless
                 // controller while the pad buttons kept working. Mirror the Joy-Con the player
                 // actually holds onto both dual sensors, so either hand reports its motion.
+                //
+                // The physical pad has to win over the configured type: a lone left Joy-Con is
+                // commonly configured as "Right Joy-Con" to get its sideways face buttons, and
+                // then the configured type would select the empty right slot.
                 const auto configured_type = controller.device->GetConfiguredNpadStyleIndex();
-                if (configured_type == Core::HID::NpadStyleIndex::JoyconLeft) {
+                const bool lone_left = controller.device->IsStandaloneLeftJoycon() &&
+                                       !controller.device->IsStandaloneRightJoycon();
+                const bool lone_right = controller.device->IsStandaloneRightJoycon() &&
+                                        !controller.device->IsStandaloneLeftJoycon();
+                if (lone_left || (!lone_right &&
+                                  configured_type == Core::HID::NpadStyleIndex::JoyconLeft)) {
                     set_motion_state(sixaxis_dual_left_state, motion_state[0]);
                     set_motion_state(sixaxis_dual_right_state, motion_state[0]);
-                } else if (configured_type == Core::HID::NpadStyleIndex::JoyconRight) {
+                } else if (lone_right ||
+                           (!lone_left &&
+                            configured_type == Core::HID::NpadStyleIndex::JoyconRight)) {
                     set_motion_state(sixaxis_dual_left_state, motion_state[1]);
                     set_motion_state(sixaxis_dual_right_state, motion_state[1]);
                 } else {
