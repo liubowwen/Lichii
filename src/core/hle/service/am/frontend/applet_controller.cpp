@@ -220,19 +220,19 @@ void Controller::Execute() {
 
         is_single_mode = parameters.enable_single_mode;
 
-        LOG_DEBUG(Service_HID,
-                  "Controller Parameters: min_players={}, max_players={}, "
-                  "keep_controllers_connected={}, enable_single_mode={}, enable_border_color={}, "
-                  "enable_explain_text={}, allow_pro_controller={}, allow_handheld={}, "
-                  "allow_dual_joycons={}, allow_joycon_2_pair={}, allow_left_joycon={}, "
-                  "allow_right_joycon={}",
-                  parameters.min_players, parameters.max_players,
-                  parameters.keep_controllers_connected, parameters.enable_single_mode,
-                  parameters.enable_border_color, parameters.enable_explain_text,
-                  parameters.allow_pro_controller, parameters.allow_handheld,
-                  parameters.allow_dual_joycons, parameters.allow_joycon_2_pair,
-                  parameters.allow_left_joycon,
-                  parameters.allow_right_joycon);
+        LOG_INFO(Service_HID,
+                 "Controller Parameters: min_players={}, max_players={}, "
+                 "keep_controllers_connected={}, enable_single_mode={}, enable_border_color={}, "
+                 "enable_explain_text={}, allow_pro_controller={}, allow_handheld={}, "
+                 "allow_dual_joycons={}, allow_joycon_2_pair={}, allow_left_joycon={}, "
+                 "allow_right_joycon={}",
+                 parameters.min_players, parameters.max_players,
+                 parameters.keep_controllers_connected, parameters.enable_single_mode,
+                 parameters.enable_border_color, parameters.enable_explain_text,
+                 parameters.allow_pro_controller, parameters.allow_handheld,
+                 parameters.allow_dual_joycons, parameters.allow_joycon_2_pair,
+                 parameters.allow_left_joycon,
+                 parameters.allow_right_joycon);
 
         const bool require_complete_pair =
             parameters.allow_joycon_2_pair && !parameters.allow_dual_joycons;
