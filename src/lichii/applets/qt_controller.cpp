@@ -9,6 +9,7 @@
 #include <QFile>
 
 #include "common/assert.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/string_util.h"
@@ -229,10 +230,10 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
                 QCoreApplication::postEvent(this, event);
             });
 
-    // Enhancement: Check if the parameters have already been met before disconnecting controllers.
-    // If all the parameters are met AND only allows a single player,
-    // stop the constructor here as we do not need to continue.
-    if (CheckIfParametersMet() && parameters.enable_single_mode) {
+    // If the current setup already satisfies the request there is nothing to ask: exec() accepts
+    // it without showing the dialog. In single mode keep the controllers connected even when the
+    // game asked to take them over.
+    if (parameters.enable_single_mode && CheckIfParametersMet()) {
         return;
     }
 
@@ -242,6 +243,10 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
             player->setChecked(false);
         }
     }
+
+    // Recompute after possibly disconnecting everything. exec() auto-accepts only when the
+    // resulting setup still meets the request.
+    CheckIfParametersMet();
 }
 
 QtControllerSelectorDialog::~QtControllerSelectorDialog() {
@@ -250,7 +255,14 @@ QtControllerSelectorDialog::~QtControllerSelectorDialog() {
 }
 
 int QtControllerSelectorDialog::exec() {
-    if (parameters_met && parameters.enable_single_mode) {
+    // The connected controllers already satisfy the game's request, so accept it silently
+    // instead of asking the player to confirm a configuration they did not change.
+    if (parameters_met) {
+        const auto connected = static_cast<int>(std::count_if(
+            player_groupboxes.begin(), player_groupboxes.end(),
+            [](const QGroupBox* player) { return player->isChecked(); }));
+        LOG_INFO(Frontend, "Controller applet satisfied automatically with {} connected player(s)",
+                 connected);
         return QDialog::Accepted;
     }
     setWindowFlag(Qt::FramelessWindowHint);

@@ -324,6 +324,7 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
                 battery_level.right.is_charging);
         }
         break;
+    }
     case Core::HID::NpadStyleIndex::JoyconLeft:
         shared_memory->fullkey_color.attribute = ColorAttribute::Ok;
         shared_memory->fullkey_color.fullkey = body_colors.left;
