@@ -77,12 +77,14 @@ void ControllerNavigation::ControllerUpdateButton() {
         TriggerButton(Settings::NativeButton::DUp, Qt::Key_Up);
         break;
     case Core::HID::NpadStyleIndex::JoyconLeft:
-        TriggerButton(Settings::NativeButton::DDown, Qt::Key_Enter);
-        TriggerButton(Settings::NativeButton::DLeft, Qt::Key_Escape);
+        // Held sideways the console rotates the left half's direction buttons onto the face
+        // buttons: Right reports A (confirm) and Down reports B (cancel).
+        TriggerButton(Settings::NativeButton::DRight, Qt::Key_Enter);
+        TriggerButton(Settings::NativeButton::DDown, Qt::Key_Escape);
         break;
     case Core::HID::NpadStyleIndex::JoyconRight:
-        TriggerButton(Settings::NativeButton::X, Qt::Key_Enter);
-        TriggerButton(Settings::NativeButton::A, Qt::Key_Escape);
+        TriggerButton(Settings::NativeButton::A, Qt::Key_Enter);
+        TriggerButton(Settings::NativeButton::B, Qt::Key_Escape);
         break;
     default:
         break;
