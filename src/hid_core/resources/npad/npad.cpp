@@ -173,15 +173,22 @@ void NPad::ControllerUpdate(Kernel::KernelCore& kernel, Core::HID::ControllerTri
         switch (type) {
         case Core::HID::ControllerTriggerType::Connected:
         case Core::HID::ControllerTriggerType::Disconnected:
-            // Skip only this applet resource: the overlay applet never connected the controller,
-            // and stopping here kept a disconnect from reaching the application after it
-            if (is_connected == controller.is_connected) {
-                continue;
+            // Never initialize the pad from this callback. It runs on the input thread with
+            // EmulatedController::callback_mutex held, and InitNewlyAddedController takes the
+            // applet resource shared mutex. OnUpdate takes that shared mutex and then calls
+            // Connect()/Disconnect(), which re-enter TriggerOnChange() and wait for
+            // callback_mutex - initializing here closed that cycle and froze the emulator.
+            // Record the transition and let OnUpdate (1 kHz, core timing thread) reconcile it.
+            // Only an out-of-sync callback needs this: Connect() from InitNewlyAddedController
+            // sees the cache already updated and must not schedule another initialization.
+            if (is_connected != controller.is_connected) {
+                controller.connection_dirty = true;
+                LOG_INFO(Service_HID,
+                         "ControllerUpdate: callback npad_id={} connected={} type={} (npad was {}) "
+                         "deferring to OnUpdate",
+                         npad_id, is_connected, static_cast<int>(npad_type),
+                         controller.is_connected);
             }
-            LOG_INFO(Service_HID,
-                     "ControllerUpdate: callback npad_id={} connected={} type={} (npad was {})",
-                     npad_id, is_connected, static_cast<int>(npad_type), controller.is_connected);
-            UpdateControllerAt(kernel, data->aruid, npad_type, npad_id, is_connected);
             break;
         case Core::HID::ControllerTriggerType::Battery: {
             if (!controller.device->IsConnected()) {
@@ -397,23 +404,46 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         break;
     }
 
+    // The device is shared by every applet resource that runs the same npad id, but this
+    // function is called once per aruid. The Bluetooth poll-mode switch below costs hundreds of
+    // milliseconds, so skip it when this device is already connected and polling actively. A
+    // service that put the controller in NFC/IR/ring mode still gets Active restored here.
+    const bool device_was_connected = controller.device->IsConnected();
     controller.is_connected = true;
-    controller.device->Connect();
-    controller.device->SetLedPattern();
-    if (controller_type == Core::HID::NpadStyleIndex::JoyconDual) {
-        if (controller.is_dual_left_connected) {
-            controller.device->SetPollingMode(Core::HID::EmulatedDeviceIndex::LeftIndex,
-                                              Common::Input::PollingMode::Active);
-        }
-        if (controller.is_dual_right_connected) {
-            controller.device->SetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex,
-                                              Common::Input::PollingMode::Active);
-        }
-    } else {
-        controller.device->SetPollingMode(Core::HID::EmulatedDeviceIndex::AllDevices,
-                                          Common::Input::PollingMode::Active);
+    if (!device_was_connected) {
+        controller.device->Connect();
     }
-    LOG_INFO(Service_HID, "InitNewlyAddedController: polling done npad_id={}", npad_id);
+    // Cheap and idempotent; the LED indicates the player number and must be set even when the
+    // controller was already connected by the frontend.
+    controller.device->SetLedPattern();
+
+    using Common::Input::PollingMode;
+    const bool needs_active =
+        !device_was_connected ||
+        controller.device->GetPollingMode(Core::HID::EmulatedDeviceIndex::AllDevices) !=
+            PollingMode::Active;
+
+    if (controller_type == Core::HID::NpadStyleIndex::JoyconDual) {
+        if (controller.is_dual_left_connected &&
+            (needs_active ||
+             controller.device->GetPollingMode(Core::HID::EmulatedDeviceIndex::LeftIndex) !=
+                 PollingMode::Active)) {
+            controller.device->SetPollingMode(Core::HID::EmulatedDeviceIndex::LeftIndex,
+                                              PollingMode::Active);
+        }
+        if (controller.is_dual_right_connected &&
+            (needs_active ||
+             controller.device->GetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex) !=
+                 PollingMode::Active)) {
+            controller.device->SetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex,
+                                              PollingMode::Active);
+        }
+    } else if (needs_active) {
+        controller.device->SetPollingMode(Core::HID::EmulatedDeviceIndex::AllDevices,
+                                          PollingMode::Active);
+    }
+    LOG_INFO(Service_HID, "InitNewlyAddedController: polling done npad_id={} active={}",
+             npad_id, needs_active);
 
     npad_resource.SignalStyleSetUpdateEvent(kernel, aruid, npad_id);
     LOG_INFO(Service_HID, "InitNewlyAddedController: style event signaled npad_id={}", npad_id);
@@ -609,18 +639,48 @@ void NPad::OnUpdate(Kernel::KernelCore& kernel, const Core::Timing::CoreTiming& 
             }
 
             const auto& controller_type = controller.device->GetNpadStyleIndex();
+            const bool device_connected = controller.device->IsConnected();
+            const bool connection_changed = controller.connection_dirty.exchange(false);
 
-            if (controller_type == Core::HID::NpadStyleIndex::None ||
-                !controller.device->IsConnected()) {
+            // A disconnect has to reach the shared memory even when the pad is inactive or the
+            // applet stopped consuming input, otherwise the game keeps reading a connected pad.
+            // Connects are picked up by RequestPadStateUpdate once the pad is active again.
+            // This is the only place that may take the shared mutex for a connection change;
+            // the input callback defers here because it runs under callback_mutex.
+            if (!device_connected) {
+                if (controller.is_connected || connection_changed) {
+                    LOG_INFO(Service_HID, "OnUpdate: reconciling disconnect npad_id={} type={}",
+                             controller.device->GetNpadIdType(),
+                             static_cast<int>(controller_type));
+                    DisconnectNpad(kernel, aruid, controller.device->GetNpadIdType());
+                }
+                continue;
+            }
+
+            if (controller_type == Core::HID::NpadStyleIndex::None) {
                 continue;
             }
 
             if (!data->flag.enable_pad_input) {
+                if (connection_changed) {
+                    controller.connection_dirty = true;
+                }
                 continue;
             }
 
             if (!controller.is_active) {
+                if (connection_changed) {
+                    controller.connection_dirty = true;
+                }
                 continue;
+            }
+
+            // A disconnect immediately followed by a connect (the game narrowing its style set
+            // retypes a single Joy-Con and reconnects it) leaves the cached flag equal to the
+            // device state, so the reconnect would be missed. Drop the cache when a transition
+            // was recorded and let RequestPadStateUpdate run the initializer for the new type.
+            if (connection_changed) {
+                controller.is_connected = false;
             }
 
             RequestPadStateUpdate(kernel, aruid, controller.device->GetNpadIdType());
@@ -915,10 +975,21 @@ void NPad::AddNewControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::
     UpdateControllerAt(kernel, aruid, controller, npad_id, true);
 }
 
-void NPad::UpdateControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadStyleIndex type, Core::HID::NpadIdType npad_id, bool connected) {
+void NPad::UpdateControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadStyleIndex type, Core::HID::NpadIdType npad_id, bool connected, bool force) {
     auto& controller = GetControllerFromNpadIdType(aruid, npad_id);
     if (!connected) {
         DisconnectNpad(kernel, aruid, npad_id);
+        return;
+    }
+
+    // Swapping two pads (or a game re-asserting an assignment) used to run the full
+    // initialization again even when nothing changed. That switches Bluetooth poll modes
+    // several times and blocks the calling thread - the core timing thread when it comes from
+    // OnUpdate - for up to a second per pad. Nothing in Init is needed for an unchanged pad.
+    if (!force && controller.is_connected && controller.device->IsConnected() &&
+        controller.device->GetNpadStyleIndex() == type) {
+        LOG_INFO(Service_HID, "UpdateControllerAt: unchanged npad_id={} type={}", npad_id,
+                 static_cast<int>(type));
         return;
     }
 
@@ -1024,7 +1095,8 @@ bool NPad::CompleteJoyDualPairsForTakeover(Kernel::KernelCore& kernel, u64 aruid
             LOG_INFO(Service_HID,
                      "CompleteJoyDualPairsForTakeover: reinit npad_id={} is_connected={} tag={}",
                      npad_id, controller.is_connected, controller.shared_memory->style_tag.raw);
-            UpdateControllerAt(kernel, aruid, NpadStyleIndex::JoyconDual, npad_id, true);
+            UpdateControllerAt(kernel, aruid, NpadStyleIndex::JoyconDual, npad_id, true,
+                               /*force=*/true);
         }
         if (!controller.device->IsConnected() ||
             !True(controller.shared_memory->style_tag.raw & NpadStyleSet::JoyDual2)) {
