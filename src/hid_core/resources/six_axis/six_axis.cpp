@@ -32,6 +32,7 @@ void SixAxis::OnRelease() {}
 
 void SixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     std::scoped_lock shared_lock{*shared_mutex};
+    ++diagnostic_tick;
 
     for (std::size_t aruid_index = 0; aruid_index < AruidIndexMax; ++aruid_index) {
         const auto* data = applet_resource->GetAruidDataByIndex(aruid_index);
@@ -82,8 +83,10 @@ void SixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
             sixaxis_left_lifo_state = {};
             sixaxis_right_lifo_state = {};
 
-            if (controller.sixaxis_sensor_enabled && Settings::values.motion_enabled.GetValue()) {
-                controller.sixaxis_at_rest = true;
+            const bool motion_enabled = Settings::values.motion_enabled.GetValue();
+
+            controller.sixaxis_at_rest = true;
+            if (motion_enabled) {
                 for (std::size_t e = 0; e < motion_state.size(); ++e) {
                     if (motion_state[e].accel.elems == std::array<f32, 3>{}) {
                         // No motion source is streaming on this slot. A real IMU never
@@ -96,6 +99,11 @@ void SixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                 }
             }
 
+            // The 21.0.0+ EnableNpadImu/DisableNpadImu commands are not implemented, and a
+            // game may stop a sensor whose restart path we cannot see. Never let a stop
+            // request leave a connected pad permanently motionless: always publish the live
+            // IMU. Reading a moving sensor a game thinks is stopped is harmless; a dead
+            // sensor the game is polling for is the bug this avoids.
             const auto set_motion_state = [&](Core::HID::SixAxisSensorState& state,
                                               const Core::HID::ControllerMotion& hid_state) {
                 using namespace std::literals::chrono_literals;
@@ -110,11 +118,7 @@ void SixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                         },
                     .attribute = {1},
                 };
-                if (!controller.sixaxis_sensor_enabled) {
-                    state = default_motion_state;
-                    return;
-                }
-                if (!Settings::values.motion_enabled.GetValue()) {
+                if (!motion_enabled) {
                     state = default_motion_state;
                     return;
                 }
@@ -135,90 +139,116 @@ void SixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                 state.orientation = hid_state.orientation;
             };
 
-            switch (controller_type) {
-            case Core::HID::NpadStyleIndex::None:
-                ASSERT(false);
-                break;
-            case Core::HID::NpadStyleIndex::Fullkey: {
-                // Same retype situation as below: a single right Joy-Con streams on slot 1, so
-                // reading slot 0 while it runs as a Pro Controller reports no motion at all. The
-                // physical pad wins over the configured type for the same reason as in the Dual
-                // case below.
-                const auto configured_type = controller.device->GetConfiguredNpadStyleIndex();
-                const bool lone_left = controller.device->IsStandaloneLeftJoycon() &&
-                                       !controller.device->IsStandaloneRightJoycon();
-                const bool lone_right = controller.device->IsStandaloneRightJoycon() &&
-                                        !controller.device->IsStandaloneLeftJoycon();
-                const bool use_right =
-                    lone_right ||
-                    (!lone_left && configured_type == Core::HID::NpadStyleIndex::JoyconRight);
-                set_motion_state(sixaxis_fullkey_state, use_right ? motion_state[1]
-                                                                  : motion_state[0]);
-                break;
-            }
-            case Core::HID::NpadStyleIndex::Handheld:
-                set_motion_state(sixaxis_handheld_state, motion_state[0]);
-                break;
-            case Core::HID::NpadStyleIndex::JoyconDual: {
-                // A player holding a single Joy-Con can be running as Dual Joycons because the
-                // game narrowed its supported style set (see SetSupportedNpadStyleTag()). The
-                // game then reads the motion of the hand it expects that player to use, which is
-                // not necessarily the slot this Joy-Con streams on: a left Joy-Con only feeds
-                // motion_state[0], so a game reading the dual *right* sensor saw a motionless
-                // controller while the pad buttons kept working. Mirror the Joy-Con the player
-                // actually holds onto both dual sensors, so either hand reports its motion.
-                //
-                // The physical pad has to win over the configured type: a lone left Joy-Con is
-                // commonly configured as "Right Joy-Con" to get its sideways face buttons, and
-                // then the configured type would select the empty right slot.
-                const auto configured_type = controller.device->GetConfiguredNpadStyleIndex();
-                const bool lone_left = controller.device->IsStandaloneLeftJoycon() &&
-                                       !controller.device->IsStandaloneRightJoycon();
-                const bool lone_right = controller.device->IsStandaloneRightJoycon() &&
-                                        !controller.device->IsStandaloneLeftJoycon();
-                if (lone_left || (!lone_right &&
-                                  configured_type == Core::HID::NpadStyleIndex::JoyconLeft)) {
-                    set_motion_state(sixaxis_dual_left_state, motion_state[0]);
-                    set_motion_state(sixaxis_dual_right_state, motion_state[0]);
-                } else if (lone_right ||
-                           (!lone_left &&
-                            configured_type == Core::HID::NpadStyleIndex::JoyconRight)) {
-                    set_motion_state(sixaxis_dual_left_state, motion_state[1]);
-                    set_motion_state(sixaxis_dual_right_state, motion_state[1]);
-                } else {
-                    set_motion_state(sixaxis_dual_left_state, motion_state[0]);
-                    set_motion_state(sixaxis_dual_right_state, motion_state[1]);
+            // A standalone Joy-Con only has one IMU, and the game may read any of the style
+            // buffers for the npad it lives on: it can retype the pad, an applet can change the
+            // style mid-session, or the game can read the "wrong" half of a single Joy-Con. Feed
+            // that one physical pad's motion into every buffer of its npad so a style/buffer
+            // mismatch can never leave it motionless. Two separate Joy-Cons are separate npads
+            // (and separate emulated controllers), so this never mixes two players' hands.
+            const bool lone_left = controller.device->IsStandaloneLeftJoycon() &&
+                                   !controller.device->IsStandaloneRightJoycon();
+            const bool lone_right = controller.device->IsStandaloneRightJoycon() &&
+                                    !controller.device->IsStandaloneLeftJoycon();
+            const auto pick_motion =
+                [&](std::size_t preferred) -> const Core::HID::ControllerMotion& {
+                if (motion_state[preferred].accel.elems != std::array<f32, 3>{}) {
+                    return motion_state[preferred];
                 }
-                if (i == 0) {
-                    const u8 placed = hid_core.GetJoycon2SensorsPlaced();
-                    if (placed & 1) {
-                        ApplyJcmsPlacedPose(sixaxis_dual_left_state, JcmsHand::Left);
-                    }
-                    if (placed & 2) {
-                        ApplyJcmsPlacedPose(sixaxis_dual_right_state, JcmsHand::Right);
-                    }
-                    if ((placed & ~logged_placed_pose) != 0) {
-                        LOG_INFO(Service_HID,
-                                 "Six-axis first placed Joy-Con 2 pose: left={}, right={}",
-                                 (placed & 1) != 0, (placed & 2) != 0);
-                        logged_placed_pose |= placed;
-                    }
+                return motion_state[preferred == 0 ? 1 : 0];
+            };
+
+            if (lone_left || lone_right) {
+                const auto& source = pick_motion(lone_left ? 0 : 1);
+                set_motion_state(sixaxis_fullkey_state, source);
+                set_motion_state(sixaxis_handheld_state, source);
+                set_motion_state(sixaxis_dual_left_state, source);
+                set_motion_state(sixaxis_dual_right_state, source);
+                set_motion_state(sixaxis_left_lifo_state, source);
+                set_motion_state(sixaxis_right_lifo_state, source);
+            } else {
+                switch (controller_type) {
+                case Core::HID::NpadStyleIndex::None:
+                    ASSERT(false);
+                    break;
+                case Core::HID::NpadStyleIndex::Fullkey: {
+                    // A single right Joy-Con streams on slot 1, so reading slot 0 while it runs
+                    // as a Pro Controller reports no motion at all. The physical pad wins over
+                    // the configured type for the same reason as in the Dual case below.
+                    const auto configured_type = controller.device->GetConfiguredNpadStyleIndex();
+                    const bool use_right =
+                        configured_type == Core::HID::NpadStyleIndex::JoyconRight;
+                    set_motion_state(sixaxis_fullkey_state, use_right ? motion_state[1]
+                                                                      : motion_state[0]);
+                    break;
                 }
-                break;
+                case Core::HID::NpadStyleIndex::Handheld:
+                    set_motion_state(sixaxis_handheld_state, motion_state[0]);
+                    break;
+                case Core::HID::NpadStyleIndex::JoyconDual: {
+                    // A dual pair runs one emulated controller with both halves bound, so slot 0
+                    // is the left Joy-Con and slot 1 is the right one. Keep the earlier fix: a
+                    // pad the player actually holds as one hand feeds both dual sensors.
+                    const auto configured_type = controller.device->GetConfiguredNpadStyleIndex();
+                    if (configured_type == Core::HID::NpadStyleIndex::JoyconLeft) {
+                        set_motion_state(sixaxis_dual_left_state, motion_state[0]);
+                        set_motion_state(sixaxis_dual_right_state, motion_state[0]);
+                    } else if (configured_type == Core::HID::NpadStyleIndex::JoyconRight) {
+                        set_motion_state(sixaxis_dual_left_state, motion_state[1]);
+                        set_motion_state(sixaxis_dual_right_state, motion_state[1]);
+                    } else {
+                        set_motion_state(sixaxis_dual_left_state, motion_state[0]);
+                        set_motion_state(sixaxis_dual_right_state, motion_state[1]);
+                    }
+                    if (i == 0) {
+                        const u8 placed = hid_core.GetJoycon2SensorsPlaced();
+                        if (placed & 1) {
+                            ApplyJcmsPlacedPose(sixaxis_dual_left_state, JcmsHand::Left);
+                        }
+                        if (placed & 2) {
+                            ApplyJcmsPlacedPose(sixaxis_dual_right_state, JcmsHand::Right);
+                        }
+                        if ((placed & ~logged_placed_pose) != 0) {
+                            LOG_INFO(Service_HID,
+                                     "Six-axis first placed Joy-Con 2 pose: left={}, right={}",
+                                     (placed & 1) != 0, (placed & 2) != 0);
+                            logged_placed_pose |= placed;
+                        }
+                    }
+                    break;
+                }
+                case Core::HID::NpadStyleIndex::JoyconLeft:
+                    set_motion_state(sixaxis_left_lifo_state, motion_state[0]);
+                    break;
+                case Core::HID::NpadStyleIndex::JoyconRight:
+                    set_motion_state(sixaxis_right_lifo_state, motion_state[1]);
+                    break;
+                case Core::HID::NpadStyleIndex::Pokeball:
+                    using namespace std::literals::chrono_literals;
+                    set_motion_state(sixaxis_fullkey_state, motion_state[0]);
+                    sixaxis_fullkey_state.delta_time = std::chrono::nanoseconds(15ms).count();
+                    break;
+                default:
+                    break;
+                }
             }
-            case Core::HID::NpadStyleIndex::JoyconLeft:
-                set_motion_state(sixaxis_left_lifo_state, motion_state[0]);
-                break;
-            case Core::HID::NpadStyleIndex::JoyconRight:
-                set_motion_state(sixaxis_right_lifo_state, motion_state[1]);
-                break;
-            case Core::HID::NpadStyleIndex::Pokeball:
-                using namespace std::literals::chrono_literals;
-                set_motion_state(sixaxis_fullkey_state, motion_state[0]);
-                sixaxis_fullkey_state.delta_time = std::chrono::nanoseconds(15ms).count();
-                break;
-            default:
-                break;
+
+            if ((diagnostic_tick % 400) == 0) {
+                LOG_INFO(Service_HID,
+                         "SixAxis: aruid={:016X} npad_id={} type={} sensor={} at_rest={} "
+                         "left_accel=({:.3f},{:.3f},{:.3f}) left_gyro=({:.3f},{:.3f},{:.3f}) "
+                         "right_accel=({:.3f},{:.3f},{:.3f}) lone_left={} lone_right={}",
+                         data->aruid, IndexToNpadIdType(i),
+                         static_cast<int>(controller_type),
+                         controller.sixaxis_sensor_enabled, controller.sixaxis_at_rest,
+                         sixaxis_left_lifo_state.accel.elems[0],
+                         sixaxis_left_lifo_state.accel.elems[1],
+                         sixaxis_left_lifo_state.accel.elems[2],
+                         sixaxis_left_lifo_state.gyro.elems[0],
+                         sixaxis_left_lifo_state.gyro.elems[1],
+                         sixaxis_left_lifo_state.gyro.elems[2],
+                         sixaxis_right_lifo_state.accel.elems[0],
+                         sixaxis_right_lifo_state.accel.elems[1],
+                         sixaxis_right_lifo_state.accel.elems[2], lone_left, lone_right);
             }
 
             sixaxis_fullkey_state.sampling_number =

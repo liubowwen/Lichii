@@ -198,6 +198,11 @@ private:
     void InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadIdType npad_id);
     void RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadIdType npad_id);
     void WriteEmptyEntry(NpadInternalState* npad);
+    // Re-assert the sixaxis "newly assigned" flags after the game (re)publishes its style set.
+    // Reconnecting used to provide this trigger, but the retype that reconnection performed
+    // also restarted the device and re-opened the controller applet. Republishing the flags
+    // keeps the motion-init trigger without disturbing the connection.
+    void RepublishSixaxisAssignment(u64 aruid);
 
     NpadControllerData& GetControllerFromHandle(
         u64 aruid, const Core::HID::SixAxisSensorHandle& device_handle);

@@ -479,6 +479,71 @@ void NPad::WriteEmptyEntry(NpadInternalState* npad) {
     npad->gc_trigger_lifo.WriteNextEntry(dummy_gc_state);
 }
 
+void NPad::RepublishSixaxisAssignment(u64 aruid) {
+    if (applet_resource_holder.applet_resource == nullptr) {
+        return;
+    }
+    const auto aruid_index = applet_resource_holder.applet_resource->GetIndexFromAruid(aruid);
+    if (aruid_index >= AruidIndexMax) {
+        return;
+    }
+    auto* data = applet_resource_holder.applet_resource->GetAruidDataByIndex(aruid_index);
+    if (data == nullptr || !data->flag.is_assigned || data->shared_memory_format == nullptr) {
+        return;
+    }
+
+    std::scoped_lock shared_lock{*applet_resource_holder.shared_mutex};
+    std::size_t republished = 0;
+    for (std::size_t i = 0; i < controller_data[aruid_index].size(); ++i) {
+        auto& controller = controller_data[aruid_index][i];
+        if (controller.device == nullptr || !controller.device->IsConnected()) {
+            continue;
+        }
+        auto& shared_memory = data->shared_memory_format->npad.npad_entry[i].internal_state;
+        switch (controller.device->GetNpadStyleIndex()) {
+        case Core::HID::NpadStyleIndex::Fullkey:
+        case Core::HID::NpadStyleIndex::Pokeball:
+            shared_memory.sixaxis_fullkey_properties.is_newly_assigned.Assign(1);
+            ++republished;
+            break;
+        case Core::HID::NpadStyleIndex::Handheld:
+            shared_memory.sixaxis_handheld_properties.is_newly_assigned.Assign(1);
+            ++republished;
+            break;
+        case Core::HID::NpadStyleIndex::JoyconDual:
+            if (controller.is_dual_left_connected) {
+                shared_memory.sixaxis_dual_left_properties.is_newly_assigned.Assign(1);
+                ++republished;
+            }
+            if (controller.is_dual_right_connected) {
+                shared_memory.sixaxis_dual_right_properties.is_newly_assigned.Assign(1);
+                ++republished;
+            }
+            break;
+        case Core::HID::NpadStyleIndex::JoyconLeft:
+            // A single left Joy-Con's motion is read from either its own style or the left half
+            // of a dual pair depending on how the game enumerates sensors.
+            shared_memory.sixaxis_left_properties.is_newly_assigned.Assign(1);
+            shared_memory.sixaxis_dual_left_properties.is_newly_assigned.Assign(1);
+            republished += 2;
+            break;
+        case Core::HID::NpadStyleIndex::JoyconRight:
+            shared_memory.sixaxis_right_properties.is_newly_assigned.Assign(1);
+            shared_memory.sixaxis_dual_right_properties.is_newly_assigned.Assign(1);
+            republished += 2;
+            break;
+        default:
+            break;
+        }
+    }
+
+    if (republished != 0) {
+        LOG_INFO(Service_HID,
+                 "RepublishSixaxisAssignment: aruid={:016X} republished={} sensor flags",
+                 aruid, republished);
+    }
+}
+
 void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadIdType npad_id) {
     std::scoped_lock lock{*applet_resource_holder.shared_mutex};
     auto& controller = GetControllerFromNpadIdType(aruid, npad_id);
@@ -848,6 +913,10 @@ Result NPad::SetSupportedNpadStyleSet(Kernel::KernelCore& kernel, u64 aruid, Cor
     const Result result = npad_resource.SetSupportedNpadStyleSet(aruid, supported_style_set);
     if (result.IsSuccess()) {
         OnUpdate(kernel, {});
+        // The game (re)asserting its style set is the moment it (re)builds its sensor objects.
+        // Re-assert the newly-assigned flags so it re-runs sixaxis initialization, which a plain
+        // style-set update no longer triggers now that a supported pad is not retyped.
+        RepublishSixaxisAssignment(aruid);
         LOG_INFO(Service_HID, "SetSupportedNpadStyleSet: resources updated for aruid={:016X}", aruid);
     }
     return result;
