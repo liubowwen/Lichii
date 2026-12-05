@@ -1651,15 +1651,22 @@ void EmulatedController::SetSupportedNpadStyleTag(NpadStyleTag supported_styles)
 
     // Attempt to reconnect with the original type
     if (npad_type != original_npad_type) {
-        Disconnect();
         const auto current_npad_type = npad_type.load();
-        SetNpadStyleIndex(original_npad_type);
-        if (IsControllerSupported()) {
+        if (IsNpadStyleSupported(original_npad_type)) {
+            Disconnect();
+            SetNpadStyleIndex(original_npad_type);
             Connect();
             return;
         }
-        SetNpadStyleIndex(current_npad_type);
-        Connect();
+        // The original type is still unsupported. If the type the controller currently runs as
+        // satisfies this set, keep it connected as is. Disconnecting and reconnecting here would
+        // run the full device initialization (Bluetooth poll-mode switches included) inside this
+        // input callback; games re-send the same style set, and doing that during the second
+        // write froze the process.
+        if (IsNpadStyleSupported(current_npad_type)) {
+            return;
+        }
+        Disconnect();
     }
 
     if (IsControllerSupported()) {
