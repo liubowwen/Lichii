@@ -86,8 +86,9 @@ public:
 
     // Adds a new controller at an index.
     void AddNewControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadStyleIndex controller, Core::HID::NpadIdType npad_id);
-    // Adds a new controller at an index with connection status.
-    void UpdateControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadStyleIndex controller, Core::HID::NpadIdType npad_id, bool connected);
+    // Adds a new controller at an index with connection status. Pass force to re-run the full
+    // device initialization even when the pad already matches (only takeover needs that).
+    void UpdateControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadStyleIndex controller, Core::HID::NpadIdType npad_id, bool connected, bool force = false);
 
     Result DisconnectNpad(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadIdType npad_id);
     bool CompleteJoyDualPairsForTakeover(Kernel::KernelCore& kernel, u64 aruid);
@@ -166,6 +167,9 @@ private:
 
         bool is_active{};
         bool is_connected{};
+        // Set by the input callback when the emulated controller connects/disconnects and consumed
+        // by OnUpdate. The callback runs under callback_mutex and may not touch the shared memory.
+        std::atomic<bool> connection_dirty{};
 
         // Dual joycons can have only one side connected
         bool is_dual_left_connected{true};
