@@ -1163,6 +1163,11 @@ std::unique_ptr<Common::Input::InputDevice> InputFactory::Create(
     if (params.Has("button") && params.Has("axis_x") && params.Has("axis_y")) {
         return CreateTouchDevice(params);
     }
+    // A motion param saved by an older config can carry a stale "button" key. Treat "motion" as
+    // authoritative so the slot still becomes a motion device.
+    if (params.Has("motion")) {
+        return CreateMotionDevice(params);
+    }
     if (params.Has("button") || params.Has("code")) {
         return CreateButtonDevice(params);
     }
@@ -1170,9 +1175,6 @@ std::unique_ptr<Common::Input::InputDevice> InputFactory::Create(
         return CreateHatButtonDevice(params);
     }
     if (params.Has("axis_x") && params.Has("axis_y") && params.Has("axis_z")) {
-        return CreateMotionDevice(params);
-    }
-    if (params.Has("motion")) {
         return CreateMotionDevice(params);
     }
     if (params.Has("axis_x") && params.Has("axis_y")) {

@@ -358,6 +358,15 @@ void EmulatedController::ReloadInput() {
         const int motion_id = standalone_left_joycon ? 0 : 1;
         for (auto& motion_param : motion_params) {
             motion_param = pad_param;
+            // The factory dispatches on param keys, and a leftover "button" key (copied from the
+            // pad binding) would create a button device instead of a motion device.
+            motion_param.Erase("button");
+            motion_param.Erase("code");
+            motion_param.Erase("hat");
+            motion_param.Erase("axis");
+            motion_param.Erase("axis_x");
+            motion_param.Erase("axis_y");
+            motion_param.Erase("axis_z");
             motion_param.Set("motion", motion_id);
         }
     }
