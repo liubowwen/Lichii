@@ -181,6 +181,9 @@ void NPad::ControllerUpdate(Kernel::KernelCore& kernel, Core::HID::ControllerTri
             if (is_connected == controller.is_connected) {
                 continue;
             }
+            LOG_INFO(Service_HID,
+                     "ControllerUpdate: callback npad_id={} connected={} type={} (npad was {})",
+                     npad_id, is_connected, static_cast<int>(npad_type), controller.is_connected);
             UpdateControllerAt(kernel, data->aruid, npad_type, npad_id, is_connected);
             break;
         case Core::HID::ControllerTriggerType::Battery: {
@@ -205,7 +208,14 @@ void NPad::ControllerUpdate(Kernel::KernelCore& kernel, Core::HID::ControllerTri
 
 void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadIdType npad_id) {
     auto& controller = GetControllerFromNpadIdType(aruid, npad_id);
-    if (!npad_resource.IsControllerSupported(aruid, controller.device->GetNpadStyleIndex())) {
+    const auto requested_type = controller.device->GetNpadStyleIndex();
+    const bool requested_supported = npad_resource.IsControllerSupported(aruid, requested_type);
+    LOG_INFO(Service_HID,
+             "InitNewlyAddedController: begin aruid={:016X} npad_id={} type={} supported={} "
+             "device_connected={}",
+             aruid, npad_id, static_cast<int>(requested_type), requested_supported,
+             controller.device->IsConnected());
+    if (!requested_supported) {
         return;
     }
     LOG_DEBUG(Service_HID, "Npad connected {}", npad_id);
@@ -406,11 +416,16 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         controller.device->SetPollingMode(Core::HID::EmulatedDeviceIndex::AllDevices,
                                           Common::Input::PollingMode::Active);
     }
+    LOG_INFO(Service_HID, "InitNewlyAddedController: polling done npad_id={}", npad_id);
 
     npad_resource.SignalStyleSetUpdateEvent(kernel, aruid, npad_id);
+    LOG_INFO(Service_HID, "InitNewlyAddedController: style event signaled npad_id={}", npad_id);
     WriteEmptyEntry(controller.shared_memory);
+    LOG_INFO(Service_HID, "InitNewlyAddedController: empty entry written npad_id={}", npad_id);
     hid_core.SetLastActiveController(npad_id);
+    LOG_INFO(Service_HID, "InitNewlyAddedController: last active set npad_id={}", npad_id);
     abstracted_pads[NpadIdTypeToIndex(npad_id)].Update();
+    LOG_INFO(Service_HID, "InitNewlyAddedController: abstract pad updated npad_id={}", npad_id);
 }
 
 void NPad::WriteEmptyEntry(NpadInternalState* npad) {
@@ -447,6 +462,7 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
         return;
     }
     if (controller.device->IsConnected() && !controller.is_connected) {
+        LOG_INFO(Service_HID, "RequestPadStateUpdate: initializing npad_id={}", npad_id);
         InitNewlyAddedController(kernel, aruid, npad_id);
     }
 
@@ -849,6 +865,9 @@ bool NPad::SetNpadMode(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadIdT
     }
 
     auto& controller = GetControllerFromNpadIdType(aruid, npad_id);
+    LOG_INFO(Service_HID, "SetNpadMode: npad_id={} type={} assignment_mode={}", npad_id,
+             static_cast<int>(controller.device->GetNpadStyleIndex()),
+             static_cast<int>(assignment_mode));
     if (!controller.shared_memory) {
         LOG_WARNING(Service_HID, "shared_memory is null for npad_id={}", npad_id);
         return false;
@@ -922,6 +941,8 @@ Result NPad::AcquireNpadStyleSetUpdateEventHandle(Kernel::KernelCore& kernel, u6
 }
 
 void NPad::AddNewControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::NpadStyleIndex controller, Core::HID::NpadIdType npad_id) {
+    LOG_INFO(Service_HID, "AddNewControllerAt: npad_id={} type={}", npad_id,
+             static_cast<int>(controller));
     UpdateControllerAt(kernel, aruid, controller, npad_id, true);
 }
 
@@ -932,6 +953,8 @@ void NPad::UpdateControllerAt(Kernel::KernelCore& kernel, u64 aruid, Core::HID::
         return;
     }
 
+    LOG_INFO(Service_HID, "UpdateControllerAt: npad_id={} type={}", npad_id,
+             static_cast<int>(type));
     controller.device->SetNpadStyleIndex(type);
     InitNewlyAddedController(kernel, aruid, npad_id);
 }
@@ -985,6 +1008,7 @@ Result NPad::DisconnectNpad(Kernel::KernelCore& kernel, u64 aruid, Core::HID::Np
 }
 
 bool NPad::CompleteJoyDualPairsForTakeover(Kernel::KernelCore& kernel, u64 aruid) {
+    LOG_INFO(Service_HID, "CompleteJoyDualPairsForTakeover: begin aruid={:016X}", aruid);
     std::scoped_lock lock{mutex};
     if (!applet_resource_holder.applet_resource) {
         return false;
@@ -1028,6 +1052,9 @@ bool NPad::CompleteJoyDualPairsForTakeover(Kernel::KernelCore& kernel, u64 aruid
         }
         if (!controller.is_connected ||
             !True(controller.shared_memory->style_tag.raw & NpadStyleSet::JoyDual2)) {
+            LOG_INFO(Service_HID,
+                     "CompleteJoyDualPairsForTakeover: reinit npad_id={} is_connected={} tag={}",
+                     npad_id, controller.is_connected, controller.shared_memory->style_tag.raw);
             UpdateControllerAt(kernel, aruid, NpadStyleIndex::JoyconDual, npad_id, true);
         }
         if (!controller.device->IsConnected() ||
@@ -1120,6 +1147,10 @@ Result NPad::MergeSingleJoyAsDualJoy(Kernel::KernelCore& kernel, u64 aruid, Core
     }
 
     // Disconnect the joycons and connect them as dual joycon at the first index.
+    LOG_INFO(Service_HID,
+             "MergeSingleJoyAsDualJoy: merging npad_id_1={} (type={}) npad_id_2={} (type={})",
+             npad_id_1, static_cast<int>(controller_1.device->GetNpadStyleIndex()), npad_id_2,
+             static_cast<int>(controller_2.device->GetNpadStyleIndex()));
     DisconnectNpad(kernel, aruid, npad_id_1);
     DisconnectNpad(kernel, aruid, npad_id_2);
     controller_1.is_dual_left_connected = true;
