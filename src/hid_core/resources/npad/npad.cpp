@@ -764,10 +764,15 @@ Result NPad::SetSupportedNpadStyleSet(Kernel::KernelCore& kernel, u64 aruid, Cor
     std::scoped_lock lock{mutex};
     LOG_INFO(Service_HID, "SetSupportedNpadStyleSet: aruid={:016X}, style_set=0x{:X}", aruid,
              static_cast<u32>(supported_style_set));
+    // Publish the tag before the resource update: a reconnect that already sees the new set
+    // initializes the device immediately (poll-mode Bluetooth I/O under the input callback
+    // mutex) instead of deferring it to OnUpdate, which held the shared memory lock.
+    hid_core.SetSupportedStyleTag({supported_style_set});
+    LOG_INFO(Service_HID, "SetSupportedNpadStyleSet: style tag published for aruid={:016X}", aruid);
     const Result result = npad_resource.SetSupportedNpadStyleSet(aruid, supported_style_set);
     if (result.IsSuccess()) {
-        hid_core.SetSupportedStyleTag({supported_style_set});
         OnUpdate(kernel, {});
+        LOG_INFO(Service_HID, "SetSupportedNpadStyleSet: resources updated for aruid={:016X}", aruid);
     }
     return result;
 }
