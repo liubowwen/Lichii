@@ -1762,6 +1762,10 @@ bool EmulatedController::IsControllerSupported(bool use_temporary_value) const {
 }
 
 void EmulatedController::Connect(bool use_temporary_value) {
+    LOG_INFO(Service_HID,
+             "EmulatedController::Connect: npad_id={} type={} connected={} configuring={}",
+             static_cast<int>(npad_id_type), static_cast<int>(npad_type.load()),
+             is_connected.load(), is_configuring.load());
     if (!IsControllerSupported(use_temporary_value)) {
         const auto type = is_configuring.load() && use_temporary_value ? tmp_npad_type.load() : npad_type.load();
         LOG_ERROR(Service_HID, "Controller type {} is not supported", type);
@@ -1783,6 +1787,10 @@ void EmulatedController::Connect(bool use_temporary_value) {
 }
 
 void EmulatedController::Disconnect() {
+    LOG_INFO(Service_HID,
+             "EmulatedController::Disconnect: npad_id={} type={} connected={} configuring={}",
+             static_cast<int>(npad_id_type), static_cast<int>(npad_type.load()),
+             is_connected.load(), is_configuring.load());
     auto trigger_guard = SCOPE_GUARD {
         TriggerOnChange(ControllerTriggerType::Disconnected, !is_configuring);
     };
@@ -1827,6 +1835,11 @@ bool EmulatedController::IsStandaloneRightJoycon() const {
 }
 
 void EmulatedController::SetNpadStyleIndex(NpadStyleIndex npad_type_) {
+    LOG_INFO(Service_HID,
+             "EmulatedController::SetNpadStyleIndex: npad_id={} type={}->{} connected={} "
+             "configuring={}",
+             static_cast<int>(npad_id_type), static_cast<int>(npad_type.load()),
+             static_cast<int>(npad_type_), is_connected.load(), is_configuring.load());
     auto trigger_guard = SCOPE_GUARD {
         TriggerOnChange(ControllerTriggerType::Type, !is_configuring);
     };
