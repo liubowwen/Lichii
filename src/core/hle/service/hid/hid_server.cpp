@@ -465,20 +465,22 @@ Result IHidServer::GetJoySixAxisSensorLifoHandle(
 
 Result IHidServer::StartSixAxisSensor(Core::HID::SixAxisSensorHandle sixaxis_handle,
                                       ClientAppletResourceUserId aruid) {
-    LOG_DEBUG(Service_HID,
-              "called, npad_type={}, npad_id={}, device_index={}, applet_resource_user_id={}",
-              sixaxis_handle.npad_type, sixaxis_handle.npad_id, sixaxis_handle.device_index,
-              aruid.pid);
+    LOG_INFO(Service_HID,
+             "StartSixAxisSensor: npad_type={}, npad_id={}, device_index={}, "
+             "applet_resource_user_id={}",
+             sixaxis_handle.npad_type, sixaxis_handle.npad_id, sixaxis_handle.device_index,
+             aruid.pid);
 
     R_RETURN(GetResourceManager()->GetSixAxis()->SetSixAxisEnabled(sixaxis_handle, true));
 }
 
 Result IHidServer::StopSixAxisSensor(Core::HID::SixAxisSensorHandle sixaxis_handle,
                                      ClientAppletResourceUserId aruid) {
-    LOG_DEBUG(Service_HID,
-              "called, npad_type={}, npad_id={}, device_index={}, applet_resource_user_id={}",
-              sixaxis_handle.npad_type, sixaxis_handle.npad_id, sixaxis_handle.device_index,
-              aruid.pid);
+    LOG_INFO(Service_HID,
+             "StopSixAxisSensor: npad_type={}, npad_id={}, device_index={}, "
+             "applet_resource_user_id={}",
+             sixaxis_handle.npad_type, sixaxis_handle.npad_id, sixaxis_handle.device_index,
+             aruid.pid);
 
     R_RETURN(GetResourceManager()->GetSixAxis()->SetSixAxisEnabled(sixaxis_handle, false));
 }

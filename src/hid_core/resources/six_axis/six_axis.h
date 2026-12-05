@@ -108,5 +108,6 @@ private:
 
     std::shared_ptr<NPad> npad;
     std::array<NpadControllerData, NPAD_COUNT> controller_data{};
+    std::size_t diagnostic_tick{0};
 };
 } // namespace Service::HID
